@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { IconSparkles } from '@tabler/icons-react'
 
 import PersonIcon  from './person.svg?react'
 import ResumeIcon from './resume.svg?react'
@@ -7,12 +8,14 @@ import ContactIcon from './contact.svg?react'
 
 import styles from './Menu.module.css'
 import MenuItem from './MenuItem'
+import { useLanguage } from '../../i18n/LanguageContext'
 
 let visibleEntries: string[] = []
 const sections = ['about-me', 'resume', 'projects', 'contact'];
 
-const Menu = ({ selectedMenuItem, setSelectedMenuItem }: MenuProps) => {
+const Menu = ({ selectedMenuItem, setSelectedMenuItem, isChatOpen, onToggleChat }: MenuProps) => {
     const [isScrolling, setIsScrolling] = useState(false)
+    const { language, toggleLanguage, t } = useLanguage()
     useEffect(() => {
         const observer = new IntersectionObserver(
           (entries) => {
@@ -47,12 +50,17 @@ const Menu = ({ selectedMenuItem, setSelectedMenuItem }: MenuProps) => {
 
       useEffect(() => {
         let scrollTimeout: NodeJS.Timeout;
-        window.addEventListener('scroll', (e) => {
+        const onScroll = () => {
           clearTimeout(scrollTimeout)
           scrollTimeout = setTimeout(() => {
             setIsScrolling(false)
           }, 100)
-        })
+        }
+        window.addEventListener('scroll', onScroll)
+        return () => {
+          clearTimeout(scrollTimeout)
+          window.removeEventListener('scroll', onScroll)
+        }
       }, [])
 
 
@@ -70,10 +78,31 @@ const Menu = ({ selectedMenuItem, setSelectedMenuItem }: MenuProps) => {
     const check = (key: string) => selectedMenuItem === key
     return (
         <div className={styles['menu-container']}>
-            <MenuItem icon={<PersonIcon />} title='About me' onClick={handleClick('about-me')} isSelected={check('about-me')} />
-            <MenuItem icon={<ResumeIcon />} title='Resume' onClick={handleClick('resume')} isSelected={check('resume')} />
-            <MenuItem icon={<ProjectsIcon />} title='Projects' onClick={handleClick('projects')} isSelected={check('projects')} />
-            <MenuItem icon={<ContactIcon />} title='Contact' onClick={handleClick('contact')} isSelected={check('contact')} />
+            <MenuItem icon={<PersonIcon />} title={t.nav.about} onClick={handleClick('about-me')} isSelected={check('about-me')} />
+            <MenuItem icon={<ResumeIcon />} title={t.nav.resume} onClick={handleClick('resume')} isSelected={check('resume')} />
+            <MenuItem icon={<ProjectsIcon />} title={t.nav.projects} onClick={handleClick('projects')} isSelected={check('projects')} />
+            <MenuItem icon={<ContactIcon />} title={t.nav.contact} onClick={handleClick('contact')} isSelected={check('contact')} />
+            <div className={styles['menu-divider']} />
+            <button
+                type='button'
+                className={`${styles['ai-toggle']} ${isChatOpen ? styles['ai-toggle-active'] : ''}`}
+                onClick={onToggleChat}
+                title={t.chat.title}
+                aria-label={t.chat.title}
+                aria-expanded={isChatOpen}
+            >
+                <IconSparkles size={17} />
+                <span className={styles['ai-label']}>{t.chat.launcherLabel}</span>
+            </button>
+            <button
+                type='button'
+                className={styles['lang-toggle']}
+                onClick={toggleLanguage}
+                title={t.nav.switchLangLabel}
+                aria-label={t.nav.switchLangLabel}
+            >
+                {language === 'en' ? 'FR' : 'EN'}
+            </button>
         </div>
         
     )
@@ -82,6 +111,8 @@ const Menu = ({ selectedMenuItem, setSelectedMenuItem }: MenuProps) => {
 type MenuProps = {
     selectedMenuItem: string
     setSelectedMenuItem: (key: string) => void
+    isChatOpen: boolean
+    onToggleChat: () => void
 }
 
 
