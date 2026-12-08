@@ -29,7 +29,7 @@ export class FenWriter {
     writeEnPassantTargetSquare(board: ChessBoard) {
         let enPassantTargetSquare = '-'
         if (board._data._enPassantTargetSquare != null) {
-            enPassantTargetSquare = ` ${INDEX_TO_SQUARE[board._data._enPassantTargetSquare.log2()]}`
+            enPassantTargetSquare = INDEX_TO_SQUARE[board._data._enPassantTargetSquare.log2()]
         }
         return enPassantTargetSquare
     }

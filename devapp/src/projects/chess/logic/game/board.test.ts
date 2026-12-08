@@ -154,6 +154,92 @@ test('should apply black king-side castling correctly', () => {
     expect(board._data._hasWhiteKingSideCastleRight).toBe(false)
   })
 
+  test('detects pawn check on white king on ranks 1 and 2', () => {
+    const rank1 = new ChessBoard('4k3/8/8/8/8/8/3p4/4K3 w - - 0 1')
+    expect(rank1.isCheckState()).toBe(true)
+
+    const rank2 = new ChessBoard('4k3/8/8/8/8/5p2/4K3/8 w - - 0 1')
+    expect(rank2.isCheckState()).toBe(true)
+  })
+
+  test('detects pawn check on black king on ranks 7 and 8', () => {
+    const rank8 = new ChessBoard('4k3/3P4/8/8/8/8/8/4K3 b - - 0 1')
+    expect(rank8.isCheckState()).toBe(true)
+
+    const rank7 = new ChessBoard('8/4k3/5P2/8/8/8/8/4K3 b - - 0 1')
+    expect(rank7.isCheckState()).toBe(true)
+  })
+
+  test('detects stalemate correctly', () => {
+    const stalemateBoard = new ChessBoard('7k/5Q2/6K1/8/8/8/8/8 b - - 0 1')
+    expect(stalemateBoard.isCheckState()).toBe(false)
+    expect(stalemateBoard.isCheckmateState()).toBe(false)
+    expect(stalemateBoard.isStalemate()).toBe(true)
+
+    const checkmateBoard = new ChessBoard('2kr4/1pp2p1p/5p2/4p3/4b3/4q3/7P/3K4 w - - 2 27')
+    expect(checkmateBoard.isStalemate()).toBe(false)
+  })
+
+  test('supports black en passant capture and undo cleanly', () => {
+    const initialFen = 'rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 2'
+    const board = new ChessBoard(initialFen)
+    const moves = getLegalMoveIndicesAtIndex(board, SQUARE_INDEX.d4)
+    expect(moves).toContain(SQUARE_INDEX.e3)
+
+    const move = getMove(board, SQUARE_INDEX.d4, SQUARE_INDEX.e3)
+    move.apply(board)
+    // White pawn on e4 must be removed and black pawn placed on e3
+    expect(board.getPiece(board.getFlag(SQUARE_INDEX.e4))).toBeNull()
+    expect(board.getPiece(board.getFlag(SQUARE_INDEX.e3))).toBe('P')
+
+    move.undo()
+    expect(board.save()).toBe(initialFen)
+  })
+
+  test('en passant does not wrap across a/h files and round-trips through save/clone', () => {
+    const board = new ChessBoard('4k3/8/8/8/p6P/8/P7/4K3 b - h3 0 1')
+    const a4Moves = getLegalMoveIndicesAtIndex(board, SQUARE_INDEX.a4)
+    expect(a4Moves).not.toContain(SQUARE_INDEX.h3)
+
+    const saved = board.save()
+    expect(saved).toBe('4k3/8/8/8/p6P/8/P7/4K3 b - h3 0 1')
+    const cloned = board.clone()
+    expect(cloned.save()).toBe(saved)
+  })
+
+  test('prevents castling out of check or through attacked squares', () => {
+    // White king in check from black rook on e8 -> cannot castle either side
+    const inCheck = new ChessBoard('4r2k/8/8/8/8/8/8/R3K2R w KQ - 0 1')
+    const inCheckMoves = getLegalMoveIndicesAtIndex(inCheck, SQUARE_INDEX.e1)
+    expect(inCheckMoves).not.toContain(SQUARE_INDEX.g1)
+    expect(inCheckMoves).not.toContain(SQUARE_INDEX.c1)
+
+    // Black rook attacks f1 -> white cannot castle kingside, but CAN castle queenside
+    const throughCheck = new ChessBoard('5r1k/8/8/8/8/8/8/R3K2R w KQ - 0 1')
+    const throughCheckMoves = getLegalMoveIndicesAtIndex(throughCheck, SQUARE_INDEX.e1)
+    expect(throughCheckMoves).not.toContain(SQUARE_INDEX.g1)
+    expect(throughCheckMoves).toContain(SQUARE_INDEX.c1)
+  })
+
+  test('promotion move apply and undo work accurately', () => {
+    const initialFen = '4k3/1P6/8/8/8/8/8/4K3 w - - 0 1'
+    const board = new ChessBoard(initialFen)
+    const move = getMove(board, SQUARE_INDEX.b7, SQUARE_INDEX.b8, 'Q')
+    move.apply(board)
+    expect(board.getPiece(board.getFlag(SQUARE_INDEX.b8))).toBe('Q')
+    expect(board.getPiece(board.getFlag(SQUARE_INDEX.b7))).toBeNull()
+    expect(board.isAwaitingPromotionState()).toBe(false)
+
+    move.undo()
+    expect(board.save()).toBe(initialFen)
+  })
+
+  test('toNotation outputs correct destination file and rank', () => {
+    const board = new ChessBoard('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
+    expect(board.toNotation(SQUARE_INDEX.e2, SQUARE_INDEX.e4)).toBe('Pe4')
+    expect(board.toNotation(SQUARE_INDEX.g1, SQUARE_INDEX.f3)).toBe('Nf3')
+  })
+
 
 
 function setUp(boardString: string) {

@@ -2,8 +2,11 @@ import Int64, { ZERO } from "../../../../logic/Int64"
 import { Color, Piece, PromotablePiece } from '../../models/Piece'
 import { Square } from '../../models/Square'
 import { 
+  checkBishopMoves,
+  checkRookMoves,
   getAllLegalMoves,
-  getCheckingMoves
+  getKingAttackMask,
+  getKnightAttackMask,
  } from '../move-generation/moves'
 import { FLAGS_LOOKUP_INDEX, SQUARE_INDEX } from "../../constants/squares"
 import { FENParser } from "../../utilities/parse-fen"
@@ -31,12 +34,31 @@ export default class ChessBoard {
   _data: BoardModel
   _isCheck: boolean = false
 
-  constructor(state: string) {
-    this._data = fenParser.parseFEN(state)
+  constructor(state?: string) {
+    if (state !== undefined) {
+      this._data = fenParser.parseFEN(state)
+    } else {
+      this._data = new BoardModel()
+    }
   }
 
   clone() {
-    const b = new ChessBoard(fenWriter.write(this))
+    const b = new ChessBoard()
+    const src = this._data
+    const dst = b._data
+    dst._turn = src._turn
+    dst._isCheck = src._isCheck
+    dst._enPassantTargetSquare = src._enPassantTargetSquare
+    dst._halfMoveClock = src._halfMoveClock
+    dst._fullMoveNumber = src._fullMoveNumber
+    dst._hasWhiteKingSideCastleRight = src._hasWhiteKingSideCastleRight
+    dst._hasWhiteQueenSideCastleRight = src._hasWhiteQueenSideCastleRight
+    dst._hasBlackKingSideCastleRight = src._hasBlackKingSideCastleRight
+    dst._hasBlackQueenSideCastleRight = src._hasBlackQueenSideCastleRight
+    const sw = src._bitboards.white
+    const sb = src._bitboards.black
+    dst._bitboards.white = { P: sw.P, N: sw.N, B: sw.B, R: sw.R, Q: sw.Q, K: sw.K }
+    dst._bitboards.black = { P: sb.P, N: sb.N, B: sb.B, R: sb.R, Q: sb.Q, K: sb.K }
     b._history = [...this._history]
     return b
   }
@@ -46,7 +68,17 @@ export default class ChessBoard {
   }
 
   hash() {
-    return fenWriter.writeWithoutMoveCounters(this)
+    const d = this._data
+    const w = d._bitboards.white
+    const b = d._bitboards.black
+    const ep = d._enPassantTargetSquare ? d._enPassantTargetSquare.log2() : -1
+    const rights =
+      (d._hasWhiteKingSideCastleRight ? 1 : 0) |
+      (d._hasWhiteQueenSideCastleRight ? 2 : 0) |
+      (d._hasBlackKingSideCastleRight ? 4 : 0) |
+      (d._hasBlackQueenSideCastleRight ? 8 : 0) |
+      (d._turn === 'white' ? 16 : 0)
+    return `${w.P.low},${w.P.high},${w.N.low},${w.N.high},${w.B.low},${w.B.high},${w.R.low},${w.R.high},${w.Q.low},${w.Q.high},${w.K.low},${w.K.high}|${b.P.low},${b.P.high},${b.N.low},${b.N.high},${b.B.low},${b.B.high},${b.R.low},${b.R.high},${b.Q.low},${b.Q.high},${b.K.low},${b.K.high}|${rights}|${ep}`
   }
   
   getFlag(index: number) {
@@ -65,25 +97,50 @@ export default class ChessBoard {
   }
 
   /**
+   * Checks whether `squareFlag` is attacked by the opponent of `defenderColor`.
+   */
+  isSquareAttacked(squareFlag: Int64, defenderColor: Color): boolean {
+    if (squareFlag.isZero()) return false
+    const opponentColor = this.flipColor(defenderColor)
+    const oppositePieces = this._data._bitboards[opponentColor]
+    const squareIndex = squareFlag.log2()
+
+    // Check cheapest non-sliding attacks first (O(1) lookups)
+    const pawnAttacks = this.checkPawnCapturesForCheck(squareFlag, defenderColor)
+    if (this.hasPiece(pawnAttacks, oppositePieces['P'])) return true
+
+    const knightAttacks = getKnightAttackMask(squareIndex)
+    if (this.hasPiece(knightAttacks, oppositePieces['N'])) return true
+
+    const kingAttacks = getKingAttackMask(squareIndex)
+    if (this.hasPiece(kingAttacks, oppositePieces['K'])) return true
+
+    const sameColorPieces = this.getPiecesForColor(defenderColor)
+    const opponentPieces = this.getPiecesForColor(opponentColor)
+
+    const diagAttackers = oppositePieces['B'].or(oppositePieces['Q'])
+    if (!diagAttackers.isZero()) {
+      const bishopMoves = checkBishopMoves(this, squareFlag, opponentPieces, sameColorPieces)
+      if (this.hasPiece(bishopMoves, diagAttackers)) return true
+    }
+
+    const orthoAttackers = oppositePieces['R'].or(oppositePieces['Q'])
+    if (!orthoAttackers.isZero()) {
+      const rookMoves = checkRookMoves(this, squareFlag, opponentPieces, sameColorPieces)
+      if (this.hasPiece(rookMoves, orthoAttackers)) return true
+    }
+
+    return false
+  }
+
+  /**
    * Checks whether the current player is in check.
    * @returns true if current player in check, otherwise false.
    */
   isCheckState() {
     const color: Color = this._data._turn
-    const opponentColor = this.flipColor(color)
     const king = this._data._bitboards[color]['K']
-    const sameColorPieces = this.getPiecesForColor(color)
-    const opponentPieces = this.getPiecesForColor(opponentColor)
-    const checkingMoves = getCheckingMoves(this, king, color, sameColorPieces, opponentPieces)
-
-    const oppositePieces: Record<string, Int64> = this._data._bitboards[opponentColor]
-    const isCheck = this.hasPiece(checkingMoves['P'], oppositePieces['P'])
-        || this.hasPiece(checkingMoves['N'], oppositePieces['N'])
-        || this.hasPiece(checkingMoves['B'], oppositePieces['B'])
-        || this.hasPiece(checkingMoves['R'], oppositePieces['R'])
-        || this.hasPiece(checkingMoves['Q'], oppositePieces['Q'])
-        || this.hasPiece(checkingMoves['K'], oppositePieces['K'])
-      return isCheck;
+    return this.isSquareAttacked(king, color)
   }
 
   getPiecesForColor(color: Color) {
@@ -107,11 +164,11 @@ export default class ChessBoard {
     const y = Math.floor(index / 8)
     let moves = ZERO
     if (color === 'white') {
-      if (x > 0 && y > 1) moves = moves.or(king.shl(SEVEN))
-      if (x < 7 && y > 1) moves = moves.or(king.shl(NINE))
+      if (x > 0 && y < 7) moves = moves.or(king.shl(SEVEN))
+      if (x < 7 && y < 7) moves = moves.or(king.shl(NINE))
     } else {
-      if (x > 0 && y < 6) moves = moves.or(king.shr(NINE))
-      if (x < 7 && y < 6) moves = moves.or(king.shr(SEVEN))
+      if (x > 0 && y > 0) moves = moves.or(king.shr(NINE))
+      if (x < 7 && y > 0) moves = moves.or(king.shr(SEVEN))
     }
     return moves
   }
@@ -133,24 +190,20 @@ export default class ChessBoard {
 
 
   checkEnPassant(from: number, to: number, fromPiece: Piece) {
+    this._data._enPassantTargetSquare = null;
     if (fromPiece === 'P' && Math.abs(from - to) === 16) {
       const enPassantIndex = (from + to) / 2
       const toFlag = this.getFlag(to)
-      if (this._data._turn === 'white') {
-         const blackPawns = this._data._bitboards['black']['P']
-         const blackPawnsThatCouldCapture = toFlag.shr(1).or(toFlag.shl(1))
-         if (this.hasPiece(blackPawns, blackPawnsThatCouldCapture)) {
-          this._data._enPassantTargetSquare = this.getFlag(enPassantIndex)
-         }
-      } else {
-        const whitePawns = this._data._bitboards['white']['P']
-        const whitePawnsThatCouldCapture = toFlag.shr(1).or(toFlag.shl(1))
-        if (this.hasPiece(whitePawns, whitePawnsThatCouldCapture)) {
-          this._data._enPassantTargetSquare = this.getFlag(enPassantIndex)
-        }
+      const x = to % 8
+      let adjacentMask = ZERO
+      if (x > 0) adjacentMask = adjacentMask.or(toFlag.shr(1))
+      if (x < 7) adjacentMask = adjacentMask.or(toFlag.shl(1))
+      const opponentPawns = this._data._turn === 'white'
+        ? this._data._bitboards['black']['P']
+        : this._data._bitboards['white']['P']
+      if (this.hasPiece(opponentPawns, adjacentMask)) {
+        this._data._enPassantTargetSquare = this.getFlag(enPassantIndex)
       }
-    } else {
-      this._data._enPassantTargetSquare = null;
     }
   }
 
@@ -171,6 +224,9 @@ export default class ChessBoard {
   isStalemate() {
     if (this.isCheckState()) return false
 
+    const playerColor = this._data._turn
+    const moves = getAllLegalMoves(this, playerColor)
+    return moves.length === 0
   }
 
   getColor(flag: Int64) {
@@ -214,7 +270,7 @@ export default class ChessBoard {
     const fromPiece = this.getPiece(fromFlag)
     const toFlag = this.getFlag(toIndex)
     const toPiece = this.getPiece(toFlag)
-    const file = files[fromIndex % 7]
+    const file = files[7 - (toIndex % 8)]
     const rank = Math.floor(toIndex / 8)
     const capture = toPiece != null ? 'x' : ''
     return `${fromPiece}${capture}${file}${rank+1}`

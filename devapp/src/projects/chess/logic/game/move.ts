@@ -43,7 +43,6 @@ export class Move {
     const fromColor: Color = board.hasPiece(whitePieces, fromFlag) ? 'white' : 'black'
     const fromPiece = board.getPiece(fromFlag)
     if (fromPiece == null) {
-      debugger;
       throw new Error(`Cannot find the piece to move at index: ${this.from}`)
     }
     const toFlag = board.getFlag(this.to)
@@ -82,8 +81,9 @@ export class Move {
     // Clear from position
     board._data._bitboards[fromColor][fromPiece] = board._data._bitboards[fromColor][fromPiece].xor(fromFlag)
 
-    // Set board with new piece on to position
-    board._data._bitboards[fromColor][fromPiece] = board._data._bitboards[fromColor][fromPiece].or(toFlag)
+    // Set board with new piece (or promoted piece) on to position
+    const placedPiece = this.promotingTo ?? fromPiece
+    board._data._bitboards[fromColor][placedPiece] = board._data._bitboards[fromColor][placedPiece].or(toFlag)
     board._data._turn = board.flipColor(board._data._turn)
 
     if (board._data._turn === 'black')
@@ -108,16 +108,14 @@ export class Move {
   applyEnPassant(board: ChessBoard, to: number, color: Color, fromPiece: Piece) {
     if (board._data._enPassantTargetSquare == null || fromPiece !== 'P') return false
     const toFlag = board.getFlag(to)
-    if (board._data._enPassantTargetSquare !== toFlag) return false
-    let isEnPassantMove = false;
-    if (color === 'white' && toFlag === board._data._enPassantTargetSquare) {
+    if (!board._data._enPassantTargetSquare.equals(toFlag)) return false
+    if (color === 'white') {
       board._data._bitboards['black']['P'] = board._data._bitboards['black']['P'].xor(board._data._enPassantTargetSquare.shr(8))
-      isEnPassantMove = true
-    } else if (color === 'black' && board._data._enPassantTargetSquare.shl(8).equals(board.getFlag(to))) {
+      return true
+    } else {
       board._data._bitboards['white']['P'] = board._data._bitboards['white']['P'].xor(board._data._enPassantTargetSquare.shl(8))
-      isEnPassantMove = true
+      return true
     }
-    return isEnPassantMove
   }
 
   applyCastlingMove(board: ChessBoard, toIndex: number) {
@@ -186,7 +184,8 @@ export class Move {
     const color = board.flipColor(board._data._turn)
     const toFlag = FLAGS_LOOKUP_INDEX[this.to]
     const fromFlag = FLAGS_LOOKUP_INDEX[this.from]
-    board._data._bitboards[color][move.movedPiece] = board._data._bitboards[color][move.movedPiece].xor(toFlag)
+    const placedPiece = this.promotingTo ?? move.movedPiece
+    board._data._bitboards[color][placedPiece] = board._data._bitboards[color][placedPiece].xor(toFlag)
     board._data._bitboards[color][move.movedPiece] = board._data._bitboards[color][move.movedPiece].or(fromFlag)
   }
 

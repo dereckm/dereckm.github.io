@@ -81,3 +81,35 @@ test('log2', () => {
         expect(one.shl(i).log2()).toBe(i)
     }
 })
+
+test('isFlag handles zero, low bits, high bits, and multi-bit values', () => {
+    const one = new Int64(1)
+    expect(new Int64(0, 0).isFlag()).toBe(false)
+    for (let i = 0; i < 64; i++) {
+        expect(one.shl(i).isFlag()).toBe(true)
+    }
+    expect(one.shl(0).or(one.shl(1)).isFlag()).toBe(false)
+    expect(one.shl(0).or(one.shl(32)).isFlag()).toBe(false)
+    expect(one.shl(40).or(one.shl(63)).isFlag()).toBe(false)
+})
+
+test('fromString parses hex correctly', () => {
+    const val = Int64.fromString('0x0000000100000002')
+    expect(val.high).toBe(1)
+    expect(val.low).toBe(2)
+
+    const small = Int64.fromString('0xff')
+    expect(small.high).toBe(0)
+    expect(small.low).toBe(255)
+})
+
+test('forEachBit and isBitSet work across all 64 bits', () => {
+    const one = new Int64(1)
+    const combined = one.shl(0).or(one.shl(15)).or(one.shl(31)).or(one.shl(32)).or(one.shl(48)).or(one.shl(63))
+    const bits: number[] = []
+    combined.forEachBit((idx) => bits.push(idx))
+    expect(bits).toEqual([0, 15, 31, 32, 48, 63])
+    for (let i = 0; i < 64; i++) {
+        expect(combined.isBitSet(i)).toBe(bits.includes(i))
+    }
+})

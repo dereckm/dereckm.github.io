@@ -89,22 +89,42 @@ export default class Int64 {
     }
   
     isFlag() {
-      return this.and(new Int64(this.low - 1, this.high)).isZero()
+      if (this.low !== 0 && this.high === 0) {
+        return (this.low & (this.low - 1)) === 0;
+      }
+      if (this.high !== 0 && this.low === 0) {
+        return (this.high & (this.high - 1)) === 0;
+      }
+      return false;
     }
-  
+
     log2() {
       if (this.low === 0) {
-        return INDEX_LOOKUP_FROM_FLAG[this.high] + 32
+        return INDEX_LOOKUP_FROM_FLAG[this.high] + 32;
       }
-      return INDEX_LOOKUP_FROM_FLAG[this.low]
-
-      return this.low === 0 
-        ? Math.log2(this.high) + 32
-        : Math.log2(this.low)
+      return INDEX_LOOKUP_FROM_FLAG[this.low];
     }
 
     isBitSet(index: number) {
-      return !this.and(ONE.shl(index)).isZero()
+      if (index < 32) {
+        return (this.low & (1 << index)) !== 0;
+      }
+      return (this.high & (1 << (index - 32))) !== 0;
+    }
+
+    forEachBit(callback: (index: number) => void) {
+      let bits = this.low;
+      while (bits !== 0) {
+        const lsb = (bits & -bits) >>> 0;
+        callback(31 - Math.clz32(lsb));
+        bits = (bits ^ lsb) >>> 0;
+      }
+      bits = this.high;
+      while (bits !== 0) {
+        const lsb = (bits & -bits) >>> 0;
+        callback(63 - Math.clz32(lsb));
+        bits = (bits ^ lsb) >>> 0;
+      }
     }
   
     equals(other: Int64) {
@@ -127,16 +147,17 @@ export default class Int64 {
   
     static fromString(str: string) {
         const prefix = str[1]
-        const data = str.slice(2).padStart(64, '0')
         if (prefix === 'b') {
+            const data = str.slice(2).padStart(64, '0')
             return new Int64(
                 parseInt(data.slice(32), 2),
                 parseInt(data.slice(0, 32), 2)
             )
         } else if (prefix === 'x') {
+            const data = str.slice(2).padStart(16, '0')
             return new Int64(
-                parseInt(data.slice(0, 8), 16),
-                parseInt(data.slice(8), 16)
+                parseInt(data.slice(8), 16),
+                parseInt(data.slice(0, 8), 16)
             )
         } else {
             throw new Error('Invalid format. Use 0b or 0x prefix.')

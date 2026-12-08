@@ -1,30 +1,42 @@
 import ChessBoard from "../game/board"
-import { Color } from '../../models/Piece'
+import { Color, Piece } from '../../models/Piece'
+import Int64 from "../../../../logic/Int64"
+
+const PIECE_TYPES: Piece[] = ['P', 'N', 'B', 'R', 'Q', 'K']
+
+function popcount32(x: number): number {
+    x = x - ((x >>> 1) & 0x55555555)
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333)
+    return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24
+}
+
+function popcount64(bb: Int64): number {
+    return popcount32(bb.low) + popcount32(bb.high)
+}
 
 export function calculatePiecesScore(board: ChessBoard, color: Color) {
-    let score = 0
     const piecesByType = board._data._bitboards[color]
-    for(let i = 0; i < 64; i++) {
-        const flag = board.getFlag(i)
-        if (board.hasPiece(piecesByType['P'], flag)) score += 1;
-        else if (board.hasPiece(piecesByType['N'], flag)) score += 3;
-        else if (board.hasPiece(piecesByType['B'], flag)) score += 3;
-        else if (board.hasPiece(piecesByType['R'], flag)) score += 5;
-        else if (board.hasPiece(piecesByType['Q'], flag)) score += 9;
-    }
-    return score
+    return (
+        popcount64(piecesByType['P']) +
+        popcount64(piecesByType['N']) * 3 +
+        popcount64(piecesByType['B']) * 3 +
+        popcount64(piecesByType['R']) * 5 +
+        popcount64(piecesByType['Q']) * 9
+    )
 }
+
 export function calculatePositionalScore(board: ChessBoard, color: Color) {
-    const pieces = board.getPiecesForColor(color)
-    let positionalScore = 0;
-    for(let i = 0; i < 64; i++) {
-        const flag = board.getFlag(i)
-        if (board.hasPiece(pieces, flag)) {
-            const piece = board.getPiece(flag) 
-            if (piece == null) throw new Error('piece should never be null here')
-            const index = color === 'white' ? 63 - i : i
-            const score = squareTable[piece][index]
-            positionalScore += score;
+    const piecesByType = board._data._bitboards[color]
+    const isWhite = color === 'white'
+    let positionalScore = 0
+    for (let p = 0; p < PIECE_TYPES.length; p++) {
+        const piece = PIECE_TYPES[p]
+        const table = squareTable[piece]
+        const bb = piecesByType[piece]
+        if (bb.low !== 0 || bb.high !== 0) {
+            bb.forEachBit((i) => {
+                positionalScore += table[isWhite ? 63 - i : i]
+            })
         }
     }
     return positionalScore

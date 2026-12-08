@@ -1,9 +1,10 @@
 import Int64, { ONE, ZERO } from '../../../../logic/Int64';
-import { Color } from '../../models/Piece'
+import { Color, Piece, PromotablePiece } from '../../models/Piece'
 import ChessBoard from '../game/board';
-import { Piece } from '../../models/Piece'
-import { SQUARE_FLAGS, SQUARE_INDEX } from '../../constants/squares';
+import { FLAGS_LOOKUP_INDEX, SQUARE_FLAGS, SQUARE_INDEX } from '../../constants/squares';
 import { Move } from '../game/move';
+
+const PROMOTABLE_PIECES: PromotablePiece[] = ['Q', 'R', 'B', 'N'];
 
 
 const knightMoves = generateKnightMoves()
@@ -98,40 +99,50 @@ export function toCoords(index: number) {
     return { x, y }
 }
 
+export function getKnightAttackMask(index: number): Int64 {
+    return knightMoves[index];
+}
+
+export function getKingAttackMask(index: number): Int64 {
+    return kingMoves[index];
+}
+
 export function getMoveIndexesFromFlag(flag: Int64) {
     if (flag.isZero()) return []
     if (flag.isFlag()) return [flag.log2()]
-    const indexes = []
-    for (let i = 0; i < 64; i++) {
-        if (!(flag.and(ONE.shl(i)).isZero())) {
-            indexes.push(i)
-        }
-    }
+    const indexes: number[] = []
+    flag.forEachBit((i) => indexes.push(i))
     return indexes;
 }
 
-function checkRangeMoves(board: ChessBoard, flag: Int64, oppositeColorPieces: Int64, piecesForColor: Int64, edges: Int64[], directions: ((flag: Int64, i: number) => Int64)[]) {
-    let moves = ZERO
+function checkRangeMoves(board: ChessBoard, flag: Int64, oppositeColorPieces: Int64, piecesForColor: Int64, edges: Int64[], deltas: number[]) {
+    if (flag.isZero()) return ZERO
+    const startIndex = flag.log2()
+    let movesLow = 0
+    let movesHigh = 0
 
-    for (let direction = 0; direction < directions.length; direction++) {
+    for (let direction = 0; direction < deltas.length; direction++) {
         const edge = edges[direction]
         if (board.hasPiece(edge, flag)) // we're already at the edge
             continue
 
-        const moveFunction = directions[direction]
+        const delta = deltas[direction]
+        let idx = startIndex
         for (let i = 1; i <= 7; i++) {
-            const pos = moveFunction(flag, i)
+            idx += delta
+            const pos = FLAGS_LOOKUP_INDEX[idx]
             // we're blocked by our own piece
             if (board.hasPiece(piecesForColor, pos)) {
                 break
             }
-            moves = moves.or(pos)
+            movesLow |= pos.low
+            movesHigh |= pos.high
             if (board.hasPiece(edge, pos) || board.hasPiece(oppositeColorPieces, pos)) {
                 break
             }
         }
     }
-    return moves
+    return new Int64(movesLow >>> 0, movesHigh >>> 0)
 }
 
 export function checkKingMoves(board: ChessBoard, allPieces: Int64, flag: Int64, color: Color) {
@@ -140,27 +151,43 @@ export function checkKingMoves(board: ChessBoard, allPieces: Int64, flag: Int64,
     const index = flag.log2()
     let moves = kingMoves[index]
     if (color === 'white') {
-        if (board._data._hasWhiteKingSideCastleRight && !allPieces.isBitSet(SQUARE_INDEX.f1) && !allPieces.isBitSet(SQUARE_INDEX.g1)) {
-            moves = moves.or(SQUARE_FLAGS.g1)
-        }
-        if (board._data._hasWhiteQueenSideCastleRight && !allPieces.isBitSet(SQUARE_INDEX.b1) && !allPieces.isBitSet(SQUARE_INDEX.c1) && !allPieces.isBitSet(SQUARE_INDEX.d1)) {
-            moves = moves.or(SQUARE_FLAGS.c1)
+        const canKingSide = board._data._hasWhiteKingSideCastleRight
+            && board.hasPiece(board._data._bitboards.white.R, SQUARE_FLAGS.h1)
+            && !allPieces.isBitSet(SQUARE_INDEX.f1)
+            && !allPieces.isBitSet(SQUARE_INDEX.g1)
+        const canQueenSide = board._data._hasWhiteQueenSideCastleRight
+            && board.hasPiece(board._data._bitboards.white.R, SQUARE_FLAGS.a1)
+            && !allPieces.isBitSet(SQUARE_INDEX.b1)
+            && !allPieces.isBitSet(SQUARE_INDEX.c1)
+            && !allPieces.isBitSet(SQUARE_INDEX.d1)
+        if ((canKingSide || canQueenSide) && !board.isSquareAttacked(flag, 'white')) {
+            if (canKingSide && !board.isSquareAttacked(SQUARE_FLAGS.f1, 'white') && !board.isSquareAttacked(SQUARE_FLAGS.g1, 'white')) {
+                moves = moves.or(SQUARE_FLAGS.g1)
+            }
+            if (canQueenSide && !board.isSquareAttacked(SQUARE_FLAGS.d1, 'white') && !board.isSquareAttacked(SQUARE_FLAGS.c1, 'white')) {
+                moves = moves.or(SQUARE_FLAGS.c1)
+            }
         }
     } else if (color === 'black') {
-        if (board._data._hasBlackKingSideCastleRight && !allPieces.isBitSet(SQUARE_INDEX.f8) && !allPieces.isBitSet(SQUARE_INDEX.g8)) {
-            moves = moves.or(SQUARE_FLAGS.g8)
-        }
-        if (board._data._hasBlackQueenSideCastleRight && !allPieces.isBitSet(SQUARE_INDEX.b8) && !allPieces.isBitSet(SQUARE_INDEX.c8) && !allPieces.isBitSet(SQUARE_INDEX.d8)) {
-            moves = moves.or(SQUARE_FLAGS.c8)
+        const canKingSide = board._data._hasBlackKingSideCastleRight
+            && board.hasPiece(board._data._bitboards.black.R, SQUARE_FLAGS.h8)
+            && !allPieces.isBitSet(SQUARE_INDEX.f8)
+            && !allPieces.isBitSet(SQUARE_INDEX.g8)
+        const canQueenSide = board._data._hasBlackQueenSideCastleRight
+            && board.hasPiece(board._data._bitboards.black.R, SQUARE_FLAGS.a8)
+            && !allPieces.isBitSet(SQUARE_INDEX.b8)
+            && !allPieces.isBitSet(SQUARE_INDEX.c8)
+            && !allPieces.isBitSet(SQUARE_INDEX.d8)
+        if ((canKingSide || canQueenSide) && !board.isSquareAttacked(flag, 'black')) {
+            if (canKingSide && !board.isSquareAttacked(SQUARE_FLAGS.f8, 'black') && !board.isSquareAttacked(SQUARE_FLAGS.g8, 'black')) {
+                moves = moves.or(SQUARE_FLAGS.g8)
+            }
+            if (canQueenSide && !board.isSquareAttacked(SQUARE_FLAGS.d8, 'black') && !board.isSquareAttacked(SQUARE_FLAGS.c8, 'black')) {
+                moves = moves.or(SQUARE_FLAGS.c8)
+            }
         }
     }
     const stepOvers = board.getPiecesForColor(color)
-    if (moves == null) {
-        debugger;
-        console.log(index)
-        console.log(flag.toString(2))
-    }
-
     const validMoves = moves.and(stepOvers.not())
     return validMoves
 }
@@ -172,24 +199,14 @@ export function checkQueenMoves(board: ChessBoard, flag: Int64, oppositeColorPie
 }
 
 
-const rookDirections = [
-    (flag: Int64, i: number) => flag.shl(i * 8),
-    (flag: Int64, i: number) => flag.shr(i * 1),
-    (flag: Int64, i: number) => flag.shr(i * 8),
-    (flag: Int64, i: number) => flag.shl(i * 1)
-]
+const rookDeltas = [8, -1, -8, 1]
 export function checkRookMoves(board: ChessBoard, flag: Int64, oppositeColorPieces: Int64, piecesForColor: Int64) {
-    return checkRangeMoves(board, flag, oppositeColorPieces, piecesForColor, rookEdges, rookDirections)
+    return checkRangeMoves(board, flag, oppositeColorPieces, piecesForColor, rookEdges, rookDeltas)
 }
 
-const bishopDirections = [
-    (flag: Int64, i: number) => flag.shl(i * 9),
-    (flag: Int64, i: number) => flag.shl(i * 7),
-    (flag: Int64, i: number) => flag.shr(i * 7),
-    (flag: Int64, i: number) => flag.shr(i * 9)
-]
+const bishopDeltas = [9, 7, -7, -9]
 export function checkBishopMoves(board: ChessBoard, flag: Int64, oppositeColorPieces: Int64, piecesForColor: Int64) {
-    return checkRangeMoves(board, flag, oppositeColorPieces, piecesForColor, bishopEdges, bishopDirections)
+    return checkRangeMoves(board, flag, oppositeColorPieces, piecesForColor, bishopEdges, bishopDeltas)
 }
 
 export function checkKnightMoves(board: ChessBoard, flag: Int64, color: Color) {
@@ -221,14 +238,18 @@ export function checkPawnMoves(board: ChessBoard, flag: Int64, color: Color) {
 }
 
 function checkEnPassant(flag: Int64, board: ChessBoard, color: Color): Int64 {
-    if (board._data._enPassantTargetSquare != null) {
-        if (color === 'black') {
-            const whitePawns = board._data._bitboards['white']['P']
-            if (board.hasPiece(whitePawns, board._data._enPassantTargetSquare.shr(7)) || board.hasPiece(whitePawns, board._data._enPassantTargetSquare.shr(9)))
-                return board._data._enPassantTargetSquare
+    const ep = board._data._enPassantTargetSquare
+    if (ep != null) {
+        const epIndex = ep.log2()
+        const epX = epIndex % 8
+        if (color === 'white') {
+            if ((epX < 7 && flag.equals(ep.shr(7))) || (epX > 0 && flag.equals(ep.shr(9)))) {
+                return ep
+            }
         } else {
-            if (flag.equals(board._data._enPassantTargetSquare.shr(7)) || flag.equals(board._data._enPassantTargetSquare.shr(9)))
-                return board._data._enPassantTargetSquare
+            if ((epX > 0 && flag.equals(ep.shl(7))) || (epX < 7 && flag.equals(ep.shl(9)))) {
+                return ep
+            }
         }
     }
     return ZERO
@@ -263,12 +284,16 @@ function getPawnCaptureMoves(board: ChessBoard, flag: Int64, x: number, opponent
 export function getAllLegalMoves(board: ChessBoard, color: Color): Move[] {
     const pieces = board.getPiecesForColor(color)
     const opponentPieces = board.getPiecesForColor(board.flipColor(color))
-    let moves = []
-    for (let i = 0; i < 64; i++) {
-        const movesForIndex = getLegalMovesAtIndex(board, i, pieces, opponentPieces)
-        moves.push(...movesForIndex)
-    }
-    moves = moves.filter(move => !wouldMoveResultInGivingCheckToSelf(board, move))
+    const moves: Move[] = []
+    pieces.forEachBit((i) => {
+        const movesForIndex = getLegalMovesAtIndex(board, i, pieces, opponentPieces, color, true)
+        for (let m = 0; m < movesForIndex.length; m++) {
+            const move = movesForIndex[m]
+            if (!wouldMoveResultInGivingCheckToSelf(board, move)) {
+                moves.push(move)
+            }
+        }
+    })
     return moves;
 }
 
@@ -279,14 +304,15 @@ function wouldMoveResultInGivingCheckToSelf(board: ChessBoard, move: Move) {
     return isCheck
 }
 
-export function getMove(board: ChessBoard, from: number, to: number) {
+export function getMove(board: ChessBoard, from: number, to: number, promotingTo: PromotablePiece | null = null) {
     const color = board._data._turn
     const opponentColor = board.flipColor(color)
     const pieces = board.getPiecesForColor(color)
     const opponentPieces = board.getPiecesForColor(opponentColor)
-    const moves = getLegalMovesAtIndex(board, from, pieces, opponentPieces)
-    for(const move of moves) {
-        if (move.to === to) return move
+    const includePromotions = promotingTo !== null
+    const moves = getLegalMovesAtIndex(board, from, pieces, opponentPieces, color, includePromotions)
+    for (const move of moves) {
+        if (move.to === to && move.promotingTo === promotingTo) return move
     }
     throw new Error(`Should not happen - why did you expect a move from:${from} to:${to}?`)
 }
@@ -295,62 +321,65 @@ export function getLegalMoveIndicesAtIndex(board: ChessBoard, from: number): num
     const color = board._data._turn
     const pieces = board.getPiecesForColor(color)
     const opponentPieces = board.getPiecesForColor(board.flipColor(color))
-    const legalMoves = getLegalMovesAtIndex(board, from, pieces, opponentPieces)
+    const legalMoves = getLegalMovesAtIndex(board, from, pieces, opponentPieces, color, false)
     return legalMoves.filter(move => !wouldMoveResultInGivingCheckToSelf(board, move)).map(move => move.to);
 }
 
-export function getLegalMovesAtIndex(board: ChessBoard, from: number, pieces: Int64, opponentPieces: Int64): Move[] {
-
+export function getLegalMovesAtIndex(
+    board: ChessBoard,
+    from: number,
+    pieces: Int64,
+    opponentPieces: Int64,
+    color: Color = board._data._turn,
+    includePromotions: boolean = true
+): Move[] {
     const flag = board.getFlag(from)
     if (!board.hasPiece(pieces, flag)) return [];
     const piece = board.getPiece(flag)
     if (piece == null) return [];
 
-    let moves: Move[] = []
-    const toIndexes = getMoveIndexes(board, from, pieces, opponentPieces)
-    for (const toIndex of toIndexes) {
+    const moves: Move[] = []
+    const moveBitboard = checkMoves(board, from, pieces, opponentPieces, color, piece)
+    const epSquare = piece === 'P' ? board._data._enPassantTargetSquare : null
+
+    moveBitboard.forEachBit((toIndex) => {
         const toFlag = board.getFlag(toIndex)
-        const isCapture = board.hasPiece(opponentPieces, toFlag)
-        moves.push(new Move(from, toIndex, isCapture, null))
-        
-    }
+        const isCapture = board.hasPiece(opponentPieces, toFlag) || (epSquare !== null && epSquare.equals(toFlag))
+        if (includePromotions && piece === 'P' && (toIndex >= 56 || toIndex <= 7)) {
+            for (const promo of PROMOTABLE_PIECES) {
+                moves.push(new Move(from, toIndex, isCapture, promo))
+            }
+        } else {
+            moves.push(new Move(from, toIndex, isCapture, null))
+        }
+    })
     return moves;
 }
 
-function getMoveIndexes(board: ChessBoard, fromIndex: number, sameColorPieces: Int64, oppositeColorPieces: Int64) {
-    const moves = checkMoves(board, fromIndex, sameColorPieces, oppositeColorPieces)
-    const indexes = []
-    for (let i = 0; i < 64; i++) {
-        const toFlag = board.getFlag(i)
-        if (board.hasPiece(moves, toFlag)) {
-            indexes.push(i)
-        }
-    }
-    return indexes
-}
-
 export function getCheckingMoves(board: ChessBoard, king: Int64, color: Color, pieces: Int64, opponentPieces: Int64): Record<Piece, Int64> {
+    if (king.isZero()) {
+        return { 'P': ZERO, 'N': ZERO, 'B': ZERO, 'R': ZERO, 'Q': ZERO, 'K': ZERO }
+    }
     const pawnMoves = board.checkPawnCapturesForCheck(king, color)
-    const knightMoves = checkKnightMoves(board, king, color)
+    const knightMovesMask = checkKnightMoves(board, king, color)
     const bishopMoves = checkBishopMoves(board, king, opponentPieces, pieces)
     const rookMoves = checkRookMoves(board, king, opponentPieces, pieces)
-    const kingMoves = checkKingMoves(board, pieces.or(opponentPieces), king, color)
+    const kingMovesMask = kingMoves[king.log2()].and(pieces.not())
     return {
         'P': pawnMoves,
-        'N': knightMoves,
+        'N': knightMovesMask,
         'B': bishopMoves,
         'R': rookMoves,
         'Q': bishopMoves.or(rookMoves),
-        'K': kingMoves
+        'K': kingMovesMask
     }
 }
 
-function checkMoves(board: ChessBoard, fromIndex: number, sameColorPieces: Int64, oppositeColorPieces: Int64) {
+function checkMoves(board: ChessBoard, fromIndex: number, sameColorPieces: Int64, oppositeColorPieces: Int64, color: Color, piece: Piece | null = null) {
     const flag = board.getFlag(fromIndex)
-    const color = board._data._turn
-    const piece = board.getPiece(flag)
+    const resolvedPiece = piece ?? board.getPiece(flag)
     let moves = ZERO
-    switch (piece) {
+    switch (resolvedPiece) {
         case 'P': moves = checkPawnMoves(board, flag, color); break;
         case 'N': moves = checkKnightMoves(board, flag, color); break;
         case 'B': moves = checkBishopMoves(board, flag, oppositeColorPieces, sameColorPieces); break;
